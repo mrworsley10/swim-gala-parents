@@ -147,6 +147,121 @@ def get_target_analysis(row, target_df, has_targets):
                 return f"<span class='gap-amber'>{diff_str} off County time - getting closer!</span>"
     return ""
 
+# --- RACE GUIDE: every race of the whole meet, every club (published by the Team Manager from the heat sheet) ---
+RG_CSS = """<style>
+.rg-now { background:#7f1d1d; border:2px solid #fca5a5; border-radius:12px; padding:12px 14px; margin-bottom:14px; text-align:center; }
+.rg-now b { color:#fff; font-size:1.1rem; } .rg-now span { color:#fecaca; font-size:0.85rem; }
+.rg-heat { background:#1e293b; border-radius:12px; padding:10px 12px; margin-bottom:12px; border-left:5px solid #334155; }
+.rg-heat-title { font-weight:800; color:#94a3b8; font-size:0.85rem; margin-bottom:6px; }
+.rg-row { display:grid; grid-template-columns:34px 1fr auto; gap:8px; align-items:center; padding:6px 4px; border-top:1px solid #334155; font-size:0.95rem; }
+.rg-lane { color:#64748b; font-weight:800; text-align:center; }
+.rg-club { color:#94a3b8; font-size:0.78rem; }
+.rg-time { color:#94a3b8; font-weight:700; text-align:right; }
+.rg-res { color:#4ade80; font-weight:900; text-align:right; }
+.rg-ours { background:#3b2f06; border-left:4px solid #facc15; border-radius:6px; }
+.rg-ours .rg-name { color:#facc15; font-weight:800; }
+</style>"""
+
+def rg_key(n):
+    return re.sub(r"[^a-z]", "", str(n).lower())
+
+def rg_event_title(ev):
+    return re.sub(r"^Event\s+\d+\s*", "", str(ev)).strip()
+
+def rg_heats_html(rows, ours):
+    """HTML cards, one per heat, for the swims of ONE event. Swimmers in `ours` (name keys) are highlighted."""
+    out, by_heat = [], {}
+    for r in rows: by_heat.setdefault(r.get("heat"), []).append(r)
+    n_heats = len(by_heat)
+    for h in sorted(by_heat, key=lambda x: (x is None, x)):
+        cells = []
+        for r in sorted(by_heat[h], key=lambda x: x.get("lane") or 0):
+            mine = rg_key(r.get("swimmer")) in ours
+            res = str(r.get("result_time") or "").strip()
+            plc = str(r.get("placing") or "").strip()
+            right = (f"<div class='rg-res'>{html.escape(res)}{(' · ' + html.escape(plc)) if plc else ''}</div>" if res
+                     else f"<div class='rg-time'>{html.escape(str(r.get('entry_time') or ''))}</div>")
+            cells.append(f"<div class='rg-row{' rg-ours' if mine else ''}'><div class='rg-lane'>{html.escape(str(r.get('lane') or ''))}</div>"
+                         f"<div><div class='rg-name'>{'⭐ ' if mine else ''}{html.escape(str(r.get('swimmer') or ''))}</div>"
+                         f"<div class='rg-club'>{html.escape(str(r.get('club') or ''))} · age {html.escape(str(r.get('age') or ''))}</div></div>{right}</div>")
+        out.append(f"<div class='rg-heat'><div class='rg-heat-title'>HEAT {h} of {n_heats}</div>{''.join(cells)}</div>")
+    return "".join(out)
+
+@st.cache_data(ttl=25)
+def load_race_guide(pin):
+    """Every swim in this room's published race guide, or None if the table is missing. Pages through it: the database returns 1000 rows at a time."""
+    rows, start = [], 0
+    try:
+        while True:
+            r = (supabase.table("race_guide").select("event_no,event,session,heat,lane,swimmer,club,age,entry_time,result_time,placing")
+                 .eq("room_pin", str(pin)).order("event_no").order("heat").order("lane").order("id").range(start, start + 999).execute())
+            rows.extend(r.data or [])
+            if len(r.data or []) < 1000: break
+            start += 1000
+    except Exception:
+        return None
+    return rows
+
+def load_current_event(pin):
+    """The event the Team Manager says the meet has reached (None if not set)."""
+    try:
+        r = supabase.table("gala_settings").select("current_event").eq("room_pin", str(pin)).execute()
+        v = (r.data or [{}])[0].get("current_event")
+        return int(v) if v is not None else None
+    except Exception:
+        return None
+
+def render_race_guide(pin, our_names):
+    st.markdown(RG_CSS, unsafe_allow_html=True)
+    rows = load_race_guide(pin)
+    if rows is None:
+        st.info("The race guide is not available yet.")
+        return
+    if not rows:
+        st.info("The race guide has not been published yet. It appears once the Team Manager has loaded the heat sheet.")
+        return
+    ours = {rg_key(n) for n in our_names}
+    cur = load_current_event(pin)
+    events = {}
+    for r in rows: events.setdefault(r["event_no"], (r.get("event"), r.get("session") or 1))
+    nos = sorted(events)
+    st.caption(f"Last updated {datetime.now(ZoneInfo('Europe/London')):%H:%M:%S} · updates every 30 seconds · ⭐ = our swimmers")
+    if cur in events:
+        nxt = events.get(cur + 1)
+        st.markdown(f"<div class='rg-now'><span>RACING NOW</span><br><b>Event {cur} · {html.escape(rg_event_title(events[cur][0]))}</b>"
+                    f"{('<br><span>Up next: Event ' + str(cur + 1) + ' · ' + html.escape(rg_event_title(nxt[0])) + '</span>') if nxt else ''}</div>", unsafe_allow_html=True)
+
+    find = st.text_input("🔎 Find a swimmer or club", key="rg_find", placeholder="e.g. Isla or Warrington").strip().lower()
+    if len(find) >= 2:
+        hits = [r for r in rows if find in str(r.get("swimmer", "")).lower() or find in str(r.get("club", "")).lower()]
+        if not hits:
+            st.warning("No one found with that name.")
+            return
+        st.caption(f"{len(hits)} race{'s' if len(hits) != 1 else ''} found" + (" (showing the first 60)" if len(hits) > 60 else ""))
+        for r in hits[:60]:
+            mine = rg_key(r.get("swimmer")) in ours
+            icon = "✅" if cur and r["event_no"] < cur else "🔴" if r["event_no"] == cur else "⏳" if cur else ""
+            st.markdown(f"<div class='rg-heat{' rg-ours' if mine else ''}'><div class='rg-heat-title'>{icon} EVENT {r['event_no']} · {html.escape(rg_event_title(r.get('event')))} · Session {r.get('session') or 1}</div>"
+                        f"<div class='rg-name'>{'⭐ ' if mine else ''}<b>{html.escape(str(r.get('swimmer') or ''))}</b> <span class='rg-club'>{html.escape(str(r.get('club') or ''))}</span></div>"
+                        f"<div class='rg-club'>Heat {r.get('heat')} · Lane {r.get('lane')} · entry {html.escape(str(r.get('entry_time') or ''))}</div></div>", unsafe_allow_html=True)
+        return
+
+    sessions = sorted({events[n][1] for n in nos})
+    if st.session_state.get("rg_session") not in sessions:
+        st.session_state["rg_session"] = events[cur][1] if cur in events else sessions[0]
+    sess = st.radio("Session", sessions, horizontal=True, key="rg_session", format_func=lambda x: f"Session {x}")
+    sess_nos = [n for n in nos if events[n][1] == sess]
+    if st.session_state.get("rg_event") not in sess_nos:
+        st.session_state["rg_event"] = cur if cur in sess_nos else sess_nos[0]
+    def _label(n):
+        mark = "✅ " if cur and n < cur else "🔴 " if n == cur else ""
+        return f"{mark}Event {n} · {rg_event_title(events[n][0])}"
+    if cur in events:
+        def _jump(): st.session_state["rg_session"], st.session_state["rg_event"] = events[cur][1], cur
+        st.button("📍 Jump to the race on now", on_click=_jump, key="rg_jump")
+    ev = st.selectbox("Event", sess_nos, format_func=_label, key="rg_event")
+    st.markdown(rg_heats_html([r for r in rows if r["event_no"] == ev], ours), unsafe_allow_html=True)
+
 # --- APP UI & LOGIC ---
 
 st.markdown("""
@@ -211,6 +326,13 @@ if room_pin:
         "age": "Age", "gender": "Gender"
     }
     live_df.rename(columns={k: v for k, v in col_mapping.items() if k in live_df.columns}, inplace=True)
+
+    # Two views: one swimmer's races, or the race guide for the whole meet
+    _view = st.radio("View", ["🏊 My swimmer", "📋 Race guide"], horizontal=True, index=1 if st.query_params.get("view") == "guide" else 0, label_visibility="collapsed", key="view_choice")
+    st.query_params["view"] = "guide" if _view == "📋 Race guide" else "swimmer"
+    if _view == "📋 Race guide":
+        render_race_guide(room_pin, live_df["Swimmer"].dropna().unique().tolist())
+        st.stop()
     
     # 4. Select Swimmer
     swimmers = sorted(live_df["Swimmer"].dropna().unique().tolist())
