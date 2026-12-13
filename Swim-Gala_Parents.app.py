@@ -158,6 +158,7 @@ RG_CSS = """<style>
 .rg-club { color:#94a3b8; font-size:0.78rem; }
 .rg-time { color:#94a3b8; font-weight:700; text-align:right; }
 .rg-res { color:#4ade80; font-weight:900; text-align:right; }
+.rg-res.rg-bad { color:#f87171; }
 .rg-ours { background:#3b2f06; border-left:4px solid #facc15; border-radius:6px; }
 .rg-ours .rg-name { color:#facc15; font-weight:800; }
 .st-key-rg_event label p, .st-key-rg_find label p, .st-key-rg_session label p, .st-key-rg_club label p, .st-key-rg_swimmer label p { color:#e2e8f0 !important; font-weight:700; }
@@ -188,7 +189,7 @@ def rg_heats_html(rows, ours):
             mine = rg_is_ours(r, ours)
             res = str(r.get("result_time") or "").strip()
             plc = str(r.get("placing") or "").strip()
-            right = (f"<div class='rg-res'>{html.escape(res)}{(' · ' + html.escape(plc)) if plc else ''}</div>" if res
+            right = (f"<div class='rg-res{' rg-bad' if res.upper() in ('DQ', 'DNS', 'DNC', 'WD') else ''}'>{html.escape(res)}{(' · ' + html.escape(plc)) if plc else ''}</div>" if res
                      else f"<div class='rg-time'>{html.escape(str(r.get('entry_time') or ''))}</div>")
             cells.append(f"<div class='rg-row{' rg-ours' if mine else ''}'><div class='rg-lane'>{html.escape(str(r.get('lane') or ''))}</div>"
                          f"<div><div class='rg-name'>{'⭐ ' if mine else ''}{html.escape(str(r.get('swimmer') or ''))}</div>"
