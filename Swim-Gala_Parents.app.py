@@ -300,6 +300,10 @@ if room_pin:
     res = supabase.table("live_gala_data").select("*").eq("room_pin", str(room_pin)).execute()
         
     if not res.data:
+        # A guide published on its own (no club or room behind it) has only race guide rows: open it straight away
+        if load_race_guide(room_pin):
+            render_race_guide(room_pin, [])
+            st.stop()
         st.warning("No data found for this PIN. Check with your Team Manager.")
         st.stop()
 
