@@ -160,14 +160,19 @@ RG_CSS = """<style>
 .rg-res { color:#4ade80; font-weight:900; text-align:right; }
 .rg-ours { background:#3b2f06; border-left:4px solid #facc15; border-radius:6px; }
 .rg-ours .rg-name { color:#facc15; font-weight:800; }
-.st-key-rg_event label p, .st-key-rg_find label p, .st-key-rg_session label p { color:#e2e8f0 !important; font-weight:700; }
-.st-key-rg_event div[data-baseweb="select"] > div { background:#1e293b !important; border:1px solid #475569 !important; }
-.st-key-rg_event div[data-baseweb="select"] div, .st-key-rg_event div[data-baseweb="select"] span { color:#f8fafc !important; }
-.st-key-rg_event div[data-baseweb="select"] svg { fill:#f8fafc !important; }
+.st-key-rg_event label p, .st-key-rg_find label p, .st-key-rg_session label p, .st-key-rg_club label p, .st-key-rg_swimmer label p { color:#e2e8f0 !important; font-weight:700; }
+.st-key-rg_event div[data-baseweb="select"] > div, .st-key-rg_club div[data-baseweb="select"] > div, .st-key-rg_swimmer div[data-baseweb="select"] > div { background:#1e293b !important; border:1px solid #475569 !important; }
+.st-key-rg_event div[data-baseweb="select"] div, .st-key-rg_event div[data-baseweb="select"] span, .st-key-rg_club div[data-baseweb="select"] div, .st-key-rg_club div[data-baseweb="select"] span, .st-key-rg_swimmer div[data-baseweb="select"] div, .st-key-rg_swimmer div[data-baseweb="select"] span { color:#f8fafc !important; }
+.st-key-rg_event div[data-baseweb="select"] svg, .st-key-rg_club div[data-baseweb="select"] svg, .st-key-rg_swimmer div[data-baseweb="select"] svg { fill:#f8fafc !important; }
 </style>"""
 
 def rg_key(n):
     return re.sub(r"[^a-z]", "", str(n).lower())
+
+def rg_is_ours(r, ours):
+    """A swim is ours if the swimmer's name is in `ours`, or name|club is (used when a club has been picked, so two people with the same name in different clubs are not mixed up)."""
+    k = rg_key(r.get("swimmer"))
+    return k in ours or (k + "|" + rg_key(r.get("club"))) in ours
 
 def rg_event_title(ev):
     return re.sub(r"^Event\s+\d+\s*", "", str(ev)).strip()
@@ -180,7 +185,7 @@ def rg_heats_html(rows, ours):
     for h in sorted(by_heat, key=lambda x: (x is None, x)):
         cells = []
         for r in sorted(by_heat[h], key=lambda x: x.get("lane") or 0):
-            mine = rg_key(r.get("swimmer")) in ours
+            mine = rg_is_ours(r, ours)
             res = str(r.get("result_time") or "").strip()
             plc = str(r.get("placing") or "").strip()
             right = (f"<div class='rg-res'>{html.escape(res)}{(' · ' + html.escape(plc)) if plc else ''}</div>" if res
@@ -235,6 +240,39 @@ def render_race_guide(pin, our_names):
         st.markdown(f"<div class='rg-now'><span>RACING NOW</span><br><b>Event {cur} · {html.escape(rg_event_title(events[cur][0]))}</b>"
                     f"{('<br><span>Up next: Event ' + str(cur + 1) + ' · ' + html.escape(rg_event_title(nxt[0])) + '</span>') if nxt else ''}</div>", unsafe_allow_html=True)
 
+    # Pick your club (all its swimmers are highlighted), then optionally your swimmer (only they are highlighted, and their races are listed)
+    clubs = sorted({str(r.get("club") or "").strip() for r in rows if str(r.get("club") or "").strip()}, key=str.lower)
+    if "rg_club" not in st.session_state:
+        _qc = st.query_params.get("gclub", "")
+        if _qc not in clubs and ours:   # the room's own swimmers tell us which club this is
+            _cnt = {}
+            for r in rows:
+                if rg_key(r.get("swimmer")) in ours and str(r.get("club") or "").strip(): _cnt[str(r["club"]).strip()] = _cnt.get(str(r["club"]).strip(), 0) + 1
+            _qc = max(_cnt, key=_cnt.get) if _cnt else None
+        st.session_state["rg_club"] = _qc if _qc in clubs else None
+        _qs = st.query_params.get("gswim", "")
+        if _qs: st.session_state["rg_swimmer"] = _qs
+    if st.session_state.get("rg_club") not in clubs: st.session_state["rg_club"] = None
+    club = st.selectbox("🏊 Your club", clubs, index=None, placeholder="Choose your club to highlight its swimmers", key="rg_club")
+    names = sorted({str(r.get("swimmer") or "").strip() for r in rows if club and str(r.get("club") or "").strip() == club and str(r.get("swimmer") or "").strip()}, key=str.lower)
+    if st.session_state.get("rg_swimmer") not in names: st.session_state["rg_swimmer"] = None
+    swimmer = st.selectbox("Your swimmer", names, index=None, placeholder=(f"All {club} swimmers" if club else "Choose a club first"), key="rg_swimmer", disabled=not club)
+    for _k, _v in (("gclub", club), ("gswim", swimmer)):
+        try:
+            if _v: st.query_params[_k] = _v
+            elif _k in st.query_params: del st.query_params[_k]
+        except Exception: pass
+    if club:
+        if swimmer: ours = {rg_key(swimmer) + "|" + rg_key(club)}
+        else: ours = {rg_key(n) + "|" + rg_key(club) for n in names}
+    if swimmer:
+        mine_rows = sorted([r for r in rows if rg_is_ours(r, ours)], key=lambda r: r["event_no"])
+        st.markdown(f"**{html.escape(swimmer)}: {len(mine_rows)} race{'s' if len(mine_rows) != 1 else ''}**")
+        for r in mine_rows:
+            icon = "✅" if cur and r["event_no"] < cur else "🔴" if r["event_no"] == cur else "⏳" if cur else ""
+            st.markdown(f"<div class='rg-heat rg-ours'><div class='rg-heat-title'>{icon} EVENT {r['event_no']} · {html.escape(rg_event_title(r.get('event')))} · Session {r.get('session') or 1}</div>"
+                        f"<div class='rg-club'>Heat {r.get('heat')} · Lane {r.get('lane')} · entry {html.escape(str(r.get('entry_time') or ''))}</div></div>", unsafe_allow_html=True)
+
     find = st.text_input("🔎 Find a swimmer or club", key="rg_find", placeholder="e.g. Isla or Warrington").strip().lower()
     if len(find) >= 2:
         hits = [r for r in rows if find in str(r.get("swimmer", "")).lower() or find in str(r.get("club", "")).lower()]
@@ -243,7 +281,7 @@ def render_race_guide(pin, our_names):
             return
         st.caption(f"{len(hits)} race{'s' if len(hits) != 1 else ''} found" + (" (showing the first 60)" if len(hits) > 60 else ""))
         for r in hits[:60]:
-            mine = rg_key(r.get("swimmer")) in ours
+            mine = rg_is_ours(r, ours)
             icon = "✅" if cur and r["event_no"] < cur else "🔴" if r["event_no"] == cur else "⏳" if cur else ""
             st.markdown(f"<div class='rg-heat{' rg-ours' if mine else ''}'><div class='rg-heat-title'>{icon} EVENT {r['event_no']} · {html.escape(rg_event_title(r.get('event')))} · Session {r.get('session') or 1}</div>"
                         f"<div class='rg-name'>{'⭐ ' if mine else ''}<b>{html.escape(str(r.get('swimmer') or ''))}</b> <span class='rg-club'>{html.escape(str(r.get('club') or ''))}</span></div>"
