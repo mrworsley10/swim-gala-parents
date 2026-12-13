@@ -160,6 +160,10 @@ RG_CSS = """<style>
 .rg-res { color:#4ade80; font-weight:900; text-align:right; }
 .rg-ours { background:#3b2f06; border-left:4px solid #facc15; border-radius:6px; }
 .rg-ours .rg-name { color:#facc15; font-weight:800; }
+.st-key-rg_event label p, .st-key-rg_find label p, .st-key-rg_session label p { color:#e2e8f0 !important; font-weight:700; }
+.st-key-rg_event div[data-baseweb="select"] > div { background:#1e293b !important; border:1px solid #475569 !important; }
+.st-key-rg_event div[data-baseweb="select"] div, .st-key-rg_event div[data-baseweb="select"] span { color:#f8fafc !important; }
+.st-key-rg_event div[data-baseweb="select"] svg { fill:#f8fafc !important; }
 </style>"""
 
 def rg_key(n):
