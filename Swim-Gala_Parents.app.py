@@ -178,6 +178,15 @@ def rg_is_ours(r, ours):
 def rg_event_title(ev):
     return re.sub(r"^Event\s+\d+\s*", "", str(ev)).strip()
 
+def rg_secs(t):
+    """Entry time text to seconds for sorting ('1:05.30' -> 65.3); unknown times sort last."""
+    m = re.match(r"^\s*(?:(\d+):)?(\d+(?:\.\d+)?)\s*$", str(t or ""))
+    return (int(m.group(1) or 0) * 60 + float(m.group(2))) if m else 1e9
+
+def rg_where(r):
+    """'Heat 3 · Lane 4', or a note while only the entries are known (no heat sheet yet)."""
+    return "Heats not out yet" if r.get("heat") is None else f"Heat {r.get('heat')} · Lane {r.get('lane')}"
+
 def rg_heats_html(rows, ours):
     """HTML cards, one per heat, for the swims of ONE event. Swimmers in `ours` (name keys) are highlighted."""
     out, by_heat = [], {}
@@ -185,7 +194,7 @@ def rg_heats_html(rows, ours):
     n_heats = len(by_heat)
     for h in sorted(by_heat, key=lambda x: (x is None, x)):
         cells = []
-        for r in sorted(by_heat[h], key=lambda x: x.get("lane") or 0):
+        for r in sorted(by_heat[h], key=(lambda x: rg_secs(x.get("entry_time"))) if h is None else (lambda x: x.get("lane") or 0)):
             mine = rg_is_ours(r, ours)
             res = str(r.get("result_time") or "").strip()
             plc = str(r.get("placing") or "").strip()
@@ -194,7 +203,8 @@ def rg_heats_html(rows, ours):
             cells.append(f"<div class='rg-row{' rg-ours' if mine else ''}'><div class='rg-lane'>{html.escape(str(r.get('lane') or ''))}</div>"
                          f"<div><div class='rg-name'>{'⭐ ' if mine else ''}{html.escape(str(r.get('swimmer') or ''))}</div>"
                          f"<div class='rg-club'>{html.escape(str(r.get('club') or ''))} · age {html.escape(str(r.get('age') or ''))}</div></div>{right}</div>")
-        out.append(f"<div class='rg-heat'><div class='rg-heat-title'>HEAT {h} of {n_heats}</div>{''.join(cells)}</div>")
+        title = "ENTRIES (fastest first) · the heats are not out yet" if h is None else f"HEAT {h} of {n_heats}"
+        out.append(f"<div class='rg-heat'><div class='rg-heat-title'>{title}</div>{''.join(cells)}</div>")
     return "".join(out)
 
 @st.cache_data(ttl=25)
@@ -228,7 +238,7 @@ def render_race_guide(pin, our_names):
         st.info("The race guide is not available yet.")
         return
     if not rows:
-        st.info("The race guide has not been published yet. It appears once the Team Manager has loaded the heat sheet.")
+        st.info("The race guide has not been published yet. It appears once the Team Manager has loaded the entries or the heat sheet.")
         return
     ours = {rg_key(n) for n in our_names}
     cur = load_current_event(pin)
@@ -272,7 +282,7 @@ def render_race_guide(pin, our_names):
         for r in mine_rows:
             icon = "✅" if cur and r["event_no"] < cur else "🔴" if r["event_no"] == cur else "⏳" if cur else ""
             st.markdown(f"<div class='rg-heat rg-ours'><div class='rg-heat-title'>{icon} EVENT {r['event_no']} · {html.escape(rg_event_title(r.get('event')))} · Session {r.get('session') or 1}</div>"
-                        f"<div class='rg-club'>Heat {r.get('heat')} · Lane {r.get('lane')} · entry {html.escape(str(r.get('entry_time') or ''))}</div></div>", unsafe_allow_html=True)
+                        f"<div class='rg-club'>{rg_where(r)} · entry {html.escape(str(r.get('entry_time') or ''))}</div></div>", unsafe_allow_html=True)
 
     find = st.text_input("🔎 Find a swimmer or club", key="rg_find", placeholder="e.g. Isla or Warrington").strip().lower()
     if len(find) >= 2:
@@ -286,7 +296,7 @@ def render_race_guide(pin, our_names):
             icon = "✅" if cur and r["event_no"] < cur else "🔴" if r["event_no"] == cur else "⏳" if cur else ""
             st.markdown(f"<div class='rg-heat{' rg-ours' if mine else ''}'><div class='rg-heat-title'>{icon} EVENT {r['event_no']} · {html.escape(rg_event_title(r.get('event')))} · Session {r.get('session') or 1}</div>"
                         f"<div class='rg-name'>{'⭐ ' if mine else ''}<b>{html.escape(str(r.get('swimmer') or ''))}</b> <span class='rg-club'>{html.escape(str(r.get('club') or ''))}</span></div>"
-                        f"<div class='rg-club'>Heat {r.get('heat')} · Lane {r.get('lane')} · entry {html.escape(str(r.get('entry_time') or ''))}</div></div>", unsafe_allow_html=True)
+                        f"<div class='rg-club'>{rg_where(r)} · entry {html.escape(str(r.get('entry_time') or ''))}</div></div>", unsafe_allow_html=True)
         return
 
     sessions = sorted({events[n][1] for n in nos})
