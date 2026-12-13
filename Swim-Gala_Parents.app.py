@@ -213,13 +213,19 @@ def load_race_guide(pin):
     rows, start = [], 0
     try:
         while True:
-            r = (supabase.table("race_guide").select("event_no,event,session,heat,lane,swimmer,club,age,entry_time,result_time,placing")
-                 .eq("room_pin", str(pin)).order("event_no").order("heat").order("lane").order("id").range(start, start + 999).execute())
-            rows.extend(r.data or [])
+            r = (supabase.table("live_gala_data").select("id,event_no,event,session,heat,lane,swimmer,club,age,entry_time,achieved_time,official_placement")
+                 .eq("room_pin", str(pin)).neq("club", "").order("id").range(start, start + 999).execute())
+            for x in (r.data or []):
+                h = str(x.get("heat") or "").strip()
+                hv = int(h) if h.isdigit() and int(h) > 0 else None
+                rows.append({"id": x.get("id"), "event_no": x.get("event_no"), "event": x.get("event"), "session": x.get("session"), "heat": hv,
+                             "lane": (x.get("lane") or None) if hv is not None else None, "swimmer": x.get("swimmer"), "club": x.get("club"), "age": x.get("age"),
+                             "entry_time": x.get("entry_time"), "result_time": x.get("achieved_time") or None, "placing": x.get("official_placement") or None})
             if len(r.data or []) < 1000: break
             start += 1000
     except Exception:
         return None
+    rows.sort(key=lambda g: (g["event_no"] if g["event_no"] is not None else 10**6, g["heat"] if g["heat"] is not None else 10**6, g["lane"] or 0, g["id"] or 0))
     return rows
 
 def load_current_event(pin):
@@ -352,11 +358,11 @@ if room_pin:
     # 3. Fetch Live Data
     res = supabase.table("live_gala_data").select("*").eq("room_pin", str(room_pin)).execute()
         
+    # The main gala is a room whose rows carry a club name (a club room leaves it blank): open the race guide for every club straight away
+    if res.data and any(str(x.get("club") or "").strip() for x in res.data):
+        render_race_guide(room_pin, [])
+        st.stop()
     if not res.data:
-        # A guide published on its own (no club or room behind it) has only race guide rows: open it straight away
-        if load_race_guide(room_pin):
-            render_race_guide(room_pin, [])
-            st.stop()
         st.warning("No data found for this PIN. Check with your Team Manager.")
         st.stop()
 
