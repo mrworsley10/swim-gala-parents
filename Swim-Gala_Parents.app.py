@@ -266,11 +266,28 @@ def session_time_for(times, session, gender):
     return times.get((sk, gender)) or times.get((sk, ""))
 
 def session_times_box(times):
-    """Small box listing every session's warm-up / start times (shown only if the TM has saved some)."""
+    """Compact, foldable list of warm-up / start times: one row per session, girls and boys side by side (shown only if some are saved).
+    Uses st.expander so a parent who folds it away keeps it folded through the 30-second refresh."""
     if not times: return
-    _gl = {"F": " (girls)", "M": " (boys)", "": ""}
-    rows = "".join(f"<div>Session {html.escape(k[0])}{_gl[k[1]]}: {html.escape(v)}</div>" for k, v in sorted(times.items(), key=lambda x: (int(x[0][0]), x[0][1])))
-    st.markdown(f"<div style='background:#1e293b; border:1px solid #facc15; border-radius:12px; padding:12px 16px; margin-bottom:16px; color:#e2e8f0; font-weight:600;'><div style='font-size:0.75rem; font-weight:800; color:#facc15; letter-spacing:1px;'>⏰ WARM-UP &amp; SESSION TIMES</div>{rows}</div>", unsafe_allow_html=True)
+    _tm = r"\d{1,2}[:.]\d{2}"
+    def _bits(v):
+        r = re.search(rf"({_tm})\s*[-\u2013\u2014]\s*({_tm})", v) or re.search(rf"warm[- ]?up\s*({_tm})()", v, re.I)
+        s_ = re.search(rf"start\w*\s*({_tm})", v, re.I)
+        return ((f"{r.group(1)}\u2013{r.group(2)}" if r.group(2) else r.group(1)) if r else ""), (s_.group(1) if s_ else "")
+    rows = ""
+    for sess in sorted({k[0] for k in times}, key=int):
+        parts, start = [], ""
+        for (sk, g), v in sorted(((k, v) for k, v in times.items() if k[0] == sess), key=lambda kv: _bits(kv[1])[0] or "99"):
+            rng, stt = _bits(v)
+            start = start or stt
+            who = {"F": "Girls ", "M": "Boys ", "": "Warm-up "}[g]
+            parts.append(f"{who}<b>{html.escape(rng)}</b>" if rng else html.escape(v))
+        if start: parts.append(f"Start <b>{html.escape(start)}</b>")
+        rows += (f"<div style='display:flex; gap:10px; padding:5px 0; border-top:1px solid #334155;'>"
+                 f"<div style='color:#facc15; font-weight:800; min-width:26px;'>S{html.escape(sess)}</div>"
+                 f"<div style='color:#e2e8f0; font-size:0.9rem;'>{' · '.join(parts)}</div></div>")
+    with st.expander("⏰ Warm-up & session times", expanded=True):
+        st.markdown(f"<div style='margin-top:-6px;'>{rows}</div>", unsafe_allow_html=True)
 
 def render_race_guide(pin, our_names):
     st.markdown(RG_CSS, unsafe_allow_html=True)
