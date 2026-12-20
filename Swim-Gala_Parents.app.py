@@ -237,6 +237,35 @@ def load_current_event(pin):
     except Exception:
         return None
 
+def load_session_times(pin):
+    """Warm-up / start lines saved from the hub (gala_settings.session_times) as {(session, "F"/"M"/""): text}.
+    Lines look like '4 F: Warm-up 13:30-13:55, start 14:30' (one gender) or '4: Warm-up 13:30, start 14:30' (everyone)."""
+    try:
+        r = supabase.table("gala_settings").select("session_times").eq("room_pin", str(pin)).execute()
+        raw = (r.data[0].get("session_times") or "") if r.data else ""
+    except Exception:
+        return {}
+    out = {}
+    for line in str(raw).splitlines():
+        m = re.match(r"\s*(?:session\s*)?(\d+)\s*(Female|Male|Girls?|Boys?|F|M)?\b\s*[:=|.)-]?\s*(.+)", line, re.I)
+        if not m: continue
+        g = (m.group(2) or "").lower()
+        g = "F" if g[:1] in ("f", "g") else ("M" if g else "")
+        out[(m.group(1), g)] = m.group(3).strip()
+    return out
+
+def session_time_for(times, session, gender):
+    """The line for this swimmer's session: their gender's slot first, else the line for everyone."""
+    sk = re.sub(r"\.0$", "", str(session or "").strip())
+    return times.get((sk, gender)) or times.get((sk, ""))
+
+def session_times_box(times):
+    """Small box listing every session's warm-up / start times (shown only if the TM has saved some)."""
+    if not times: return
+    _gl = {"F": " (girls)", "M": " (boys)", "": ""}
+    rows = "".join(f"<div>Session {html.escape(k[0])}{_gl[k[1]]}: {html.escape(v)}</div>" for k, v in sorted(times.items(), key=lambda x: (int(x[0][0]), x[0][1])))
+    st.markdown(f"<div style='background:#1e293b; border:1px solid #facc15; border-radius:12px; padding:12px 16px; margin-bottom:16px; color:#e2e8f0; font-weight:600;'><div style='font-size:0.75rem; font-weight:800; color:#facc15; letter-spacing:1px;'>⏰ WARM-UP &amp; SESSION TIMES</div>{rows}</div>", unsafe_allow_html=True)
+
 def render_race_guide(pin, our_names):
     st.markdown(RG_CSS, unsafe_allow_html=True)
     rows = load_race_guide(pin)
@@ -357,9 +386,11 @@ if room_pin:
 
     # 3. Fetch Live Data
     res = supabase.table("live_gala_data").select("*").eq("room_pin", str(room_pin)).execute()
+    _stimes = load_session_times(room_pin)
         
     # The main gala is a room whose rows carry a club name (a club room leaves it blank): open the race guide for every club straight away
     if res.data and any(str(x.get("club") or "").strip() for x in res.data):
+        session_times_box(_stimes)
         render_race_guide(room_pin, [])
         st.stop()
     if not res.data:
@@ -394,6 +425,7 @@ if room_pin:
     _view = st.radio("View", ["🏊 My swimmer", "📋 Race guide"], horizontal=True, index=1 if st.query_params.get("view") == "guide" else 0, label_visibility="collapsed", key="view_choice")
     st.query_params["view"] = "guide" if _view == "📋 Race guide" else "swimmer"
     if _view == "📋 Race guide":
+        session_times_box(_stimes)
         render_race_guide(room_pin, live_df["Swimmer"].dropna().unique().tolist())
         st.stop()
     
@@ -463,12 +495,16 @@ if room_pin:
             nr = _waiting.iloc[0]
             _in_marshalling = str(nr.get("in_marshalling", "")).strip().lower() == "true"
             _status = "🚶‍♂️ In marshalling now" if _in_marshalling else "⏳ Not called to marshalling yet"
+            _el = str(nr.get("Event", "")).lower()
+            _wu = session_time_for(_stimes, nr.get("Session", ""), "F" if ("female" in _el or "girl" in _el or "women" in _el) else "M")
+            _sess_line = f'<div style="font-size: 0.9rem; color: #facc15; font-weight: 700; margin-top: 6px;">⏰ {html.escape(_wu)}</div>' if _wu else ""
             st.markdown(f"""
 <div style="background: #1e3a8a; border: 2px solid #facc15; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; text-align: center;">
 <div style="font-size: 0.75rem; font-weight: 800; color: #facc15; letter-spacing: 1px;">NEXT RACE</div>
 <div style="font-size: 1.3rem; font-weight: 900; color: #ffffff; margin: 4px 0;">{html.escape(extract_standard_event(nr.get("Event", "")))}</div>
 <div style="font-size: 0.95rem; color: #cbd5e1; font-weight: 600;">Session {nr.get("Session", "-")} · Heat {nr.get("Heat", "-")} · Lane {nr.get("Lane", "-")}</div>
 <div style="font-size: 0.9rem; color: #fb923c; font-weight: 700; margin-top: 6px;">{_status}</div>
+{_sess_line}
 </div>
             """, unsafe_allow_html=True)
         elif total_races:
