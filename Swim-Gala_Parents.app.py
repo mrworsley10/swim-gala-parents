@@ -187,6 +187,15 @@ def rg_where(r):
     """'Heat 3 · Lane 4', or a note while only the entries are known (no heat sheet yet)."""
     return "Heats not out yet" if r.get("heat") is None else f"Heat {r.get('heat')} · Lane {r.get('lane')}"
 
+def rg_result_line(r):
+    """Second line of a swim card: 'Heat 3 · Lane 5 · entry 1:56.17', plus the official time and placing in green once the result is in."""
+    base = f"{rg_where(r)} · entry {html.escape(str(r.get('entry_time') or ''))}"
+    res = str(r.get("result_time") or "").strip()
+    if not res: return base
+    plc = str(r.get("placing") or "").strip()
+    bad = res.upper() in ("DQ", "DNS", "DNC", "WD")
+    return f"{base}<div class='rg-res{' rg-bad' if bad else ''}' style='text-align:left'>{'Result: ' if not bad else ''}{html.escape(res)}{(' · ' + html.escape(plc)) if plc else ''}</div>"
+
 def rg_heats_html(rows, ours):
     """HTML cards, one per heat, for the swims of ONE event. Swimmers in `ours` (name keys) are highlighted."""
     out, by_heat = [], {}
@@ -340,7 +349,7 @@ def render_race_guide(pin, our_names):
         for r in mine_rows:
             icon = "✅" if cur and r["event_no"] < cur else "🔴" if r["event_no"] == cur else "⏳" if cur else ""
             st.markdown(f"<div class='rg-heat rg-ours'><div class='rg-heat-title'>{icon} EVENT {r['event_no']} · {html.escape(rg_event_title(r.get('event')))} · Session {r.get('session') or 1}</div>"
-                        f"<div class='rg-club'>{rg_where(r)} · entry {html.escape(str(r.get('entry_time') or ''))}</div></div>", unsafe_allow_html=True)
+                        f"<div class='rg-club'>{rg_result_line(r)}</div></div>", unsafe_allow_html=True)
 
     find = st.text_input("🔎 Find a swimmer or club", key="rg_find", placeholder="e.g. Isla or Warrington").strip().lower()
     if len(find) >= 2:
@@ -354,7 +363,7 @@ def render_race_guide(pin, our_names):
             icon = "✅" if cur and r["event_no"] < cur else "🔴" if r["event_no"] == cur else "⏳" if cur else ""
             st.markdown(f"<div class='rg-heat{' rg-ours' if mine else ''}'><div class='rg-heat-title'>{icon} EVENT {r['event_no']} · {html.escape(rg_event_title(r.get('event')))} · Session {r.get('session') or 1}</div>"
                         f"<div class='rg-name'>{'⭐ ' if mine else ''}<b>{html.escape(str(r.get('swimmer') or ''))}</b> <span class='rg-club'>{html.escape(str(r.get('club') or ''))}</span></div>"
-                        f"<div class='rg-club'>{rg_where(r)} · entry {html.escape(str(r.get('entry_time') or ''))}</div></div>", unsafe_allow_html=True)
+                        f"<div class='rg-club'>{rg_result_line(r)}</div></div>", unsafe_allow_html=True)
         return
 
     sessions = sorted({events[n][1] for n in nos})
