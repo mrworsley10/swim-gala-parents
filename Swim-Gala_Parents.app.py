@@ -238,11 +238,17 @@ def load_current_event(pin):
         return None
 
 def load_session_times(pin):
-    """Warm-up / start lines saved from the hub (gala_settings.session_times) as {(session, "F"/"M"/""): text}.
-    Lines look like '4 F: Warm-up 13:30-13:55, start 14:30' (one gender) or '4: Warm-up 13:30, start 14:30' (everyone)."""
+    """Warm-up / start lines saved with the main gala in the hub (gala_settings.session_times) as {(session, "F"/"M"/""): text}.
+    Lines look like '4 F: Warm-up 13:30-13:55, start 14:30' (one gender) or '4: Warm-up 13:30, start 14:30' (everyone).
+    A club room has none of its own, so it uses the ones saved with the gala of the same name."""
     try:
-        r = supabase.table("gala_settings").select("session_times").eq("room_pin", str(pin)).execute()
-        raw = (r.data[0].get("session_times") or "") if r.data else ""
+        r = supabase.table("gala_settings").select("session_times,meet_name").eq("room_pin", str(pin)).execute()
+        row = r.data[0] if r.data else {}
+        raw = row.get("session_times") or ""
+        nm = str(row.get("meet_name") or "").strip()
+        if not str(raw).strip() and nm:
+            g = supabase.table("gala_settings").select("session_times").eq("meet_name", nm).neq("session_times", "").limit(1).execute()
+            raw = (g.data[0].get("session_times") or "") if g.data else ""
     except Exception:
         return {}
     out = {}
